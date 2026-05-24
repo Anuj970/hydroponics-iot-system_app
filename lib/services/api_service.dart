@@ -173,12 +173,12 @@ class ApiService {
       final ledResponse = await http.get(
         Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/led.json'),
       );
-      final secondResponse = await http.get(
-        Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/second.json'),
+      final motorResponse = await http.get(
+        Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/motor.json'),
       );
 
       bool ledActive = false;
-      bool secondActive = false;
+      bool motorActive = false;
 
       if (ledResponse.statusCode == 200) {
         final data = jsonDecode(ledResponse.body);
@@ -187,18 +187,18 @@ class ApiService {
         }
       }
 
-      if (secondResponse.statusCode == 200) {
-        final data = jsonDecode(secondResponse.body);
+      if (motorResponse.statusCode == 200) {
+        final data = jsonDecode(motorResponse.body);
         if (data != null && data['state'] != null) {
-          secondActive = data['state'] == 1;
+          motorActive = data['state'] == 1;
         }
       }
 
       return [
         Relay(
-          id: 'second',
+          id: 'motor',
           name: 'Main Motor',
-          isActive: secondActive,
+          isActive: motorActive,
           lastToggled: DateTime.now(),
         ),
         Relay(
@@ -211,7 +211,7 @@ class ApiService {
     } catch (e) {
       logger.e('Firebase fetch relays error: $e');
       return [
-        Relay(id: 'second', name: 'Main Motor', isActive: false, lastToggled: DateTime.now()),
+        Relay(id: 'motor', name: 'Main Motor', isActive: false, lastToggled: DateTime.now()),
         Relay(id: 'led', name: 'Growth Lights', isActive: false, lastToggled: DateTime.now()),
       ];
     }
