@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'package:logger/logger.dart';
 import '../models/sensor.dart';
 import '../services/api_service.dart';
@@ -13,6 +14,7 @@ class SensorProvider extends ChangeNotifier {
   SensorReading? _temperatureReading;
   bool _isLoading = false;
   String? _errorMessage;
+  Timer? _timer;
 
   SensorProvider({required this.apiService});
 
@@ -23,6 +25,27 @@ class SensorProvider extends ChangeNotifier {
   SensorReading? get temperatureReading => _temperatureReading;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+
+  // Start polling every 3 seconds for realtime updates
+  void startRealtimeUpdates({String? sensorType}) {
+    _timer?.cancel();
+    fetchSensorReadings(sensorType: sensorType);
+    _timer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+      try {
+        _sensorReadings = await apiService.getSensorReadings(sensorType: sensorType);
+        _errorMessage = null;
+        notifyListeners();
+      } catch (e) {
+        logger.e('Error polling sensor readings: $e');
+      }
+    });
+  }
+
+  // Stop polling
+  void stopRealtimeUpdates() {
+    _timer?.cancel();
+    _timer = null;
+  }
 
   // Fetch all sensor readings
   Future<void> fetchSensorReadings({String? sensorType}) async {
@@ -107,5 +130,11 @@ class SensorProvider extends ChangeNotifier {
   void clearError() {
     _errorMessage = null;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    stopRealtimeUpdates();
+    super.dispose();
   }
 }

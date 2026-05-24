@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/sensor_provider.dart';
 import '../providers/profile_provider.dart';
 import '../providers/notification_provider.dart';
+import '../providers/relay_provider.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({Key? key}) : super(key: key);
@@ -16,10 +17,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     Future.microtask(() {
-      context.read<SensorProvider>().fetchSensorReadings();
+      context.read<SensorProvider>().startRealtimeUpdates();
+      context.read<RelayProvider>().startRealtimeUpdates();
       context.read<ProfileProvider>().fetchCurrentUser();
       context.read<NotificationProvider>().fetchNotifications();
     });
+  }
+
+  @override
+  void dispose() {
+    context.read<SensorProvider>().stopRealtimeUpdates();
+    context.read<RelayProvider>().stopRealtimeUpdates();
+    super.dispose();
   }
 
   @override
@@ -160,20 +169,33 @@ class _HomeScreenState extends State<HomeScreen> {
               ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            _ControlTile(
-              title: 'Main Motor',
-              status: 'OPERATIONAL',
-              statusColor: Colors.green,
-              icon: Icons.settings,
-              isActive: true,
-            ),
-            const SizedBox(height: 12),
-            _ControlTile(
-              title: 'Growth Lights',
-              status: 'OFFLINE',
-              statusColor: Colors.grey,
-              icon: Icons.light_mode,
-              isActive: false,
+            Consumer<RelayProvider>(
+              builder: (context, relayProvider, _) {
+                final relays = relayProvider.relays;
+                if (relays.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                return Column(
+                  children: relays.map((relay) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _ControlTile(
+                        title: relay.name,
+                        status: relay.isActive ? 'OPERATIONAL' : 'OFFLINE',
+                        statusColor: relay.isActive ? Colors.green : Colors.grey,
+                        icon: relay.id == 'led' ? Icons.light_mode : Icons.settings,
+                        isActive: relay.isActive,
+                        onChanged: (val) {
+                          relayProvider.toggleRelay(relay.id, val);
+                        },
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
             ),
             const SizedBox(height: 32),
 
@@ -342,12 +364,13 @@ class _SensorCard extends StatelessWidget {
   }
 }
 
-class _ControlTile extends StatefulWidget {
+class _ControlTile extends StatelessWidget {
   final String title;
   final String status;
   final Color statusColor;
   final IconData icon;
   final bool isActive;
+  final ValueChanged<bool> onChanged;
 
   const _ControlTile({
     required this.title,
@@ -355,20 +378,8 @@ class _ControlTile extends StatefulWidget {
     required this.statusColor,
     required this.icon,
     required this.isActive,
+    required this.onChanged,
   });
-
-  @override
-  State<_ControlTile> createState() => _ControlTileState();
-}
-
-class _ControlTileState extends State<_ControlTile> {
-  late bool _isActive;
-
-  @override
-  void initState() {
-    super.initState();
-    _isActive = widget.isActive;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -384,23 +395,23 @@ class _ControlTileState extends State<_ControlTile> {
         children: [
           Row(
             children: [
-              Icon(widget.icon, color: Colors.grey[600], size: 24),
+              Icon(icon, color: Colors.grey[600], size: 24),
               const SizedBox(width: 12),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    widget.title,
+                    title,
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
                     ),
                   ),
                   Text(
-                    widget.status,
+                    status,
                     style: TextStyle(
                       fontSize: 12,
-                      color: widget.statusColor,
+                      color: statusColor,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -410,19 +421,17 @@ class _ControlTileState extends State<_ControlTile> {
           ),
           GestureDetector(
             onTap: () {
-              setState(() {
-                _isActive = !_isActive;
-              });
+              onChanged(!isActive);
             },
             child: Container(
               width: 50,
               height: 28,
               decoration: BoxDecoration(
-                color: _isActive ? Colors.green[600] : Colors.grey[300],
+                color: isActive ? Colors.green[600] : Colors.grey[300],
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Row(
-                mainAxisAlignment: _isActive
+                mainAxisAlignment: isActive
                     ? MainAxisAlignment.end
                     : MainAxisAlignment.start,
                 children: [
