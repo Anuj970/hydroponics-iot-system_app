@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'package:logger/logger.dart';
 import '../models/sensor.dart';
 import '../services/api_service.dart';
@@ -10,6 +11,7 @@ class RelayProvider extends ChangeNotifier {
   List<Relay> _relays = [];
   bool _isLoading = false;
   String? _errorMessage;
+  Timer? _timer;
 
   RelayProvider({required this.apiService});
 
@@ -17,6 +19,27 @@ class RelayProvider extends ChangeNotifier {
   List<Relay> get relays => _relays;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+
+  // Start polling every 3 seconds for realtime updates
+  void startRealtimeUpdates() {
+    _timer?.cancel();
+    fetchRelays();
+    _timer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+      try {
+        _relays = await apiService.getRelays();
+        _errorMessage = null;
+        notifyListeners();
+      } catch (e) {
+        logger.e('Error polling relays: $e');
+      }
+    });
+  }
+
+  // Stop polling
+  void stopRealtimeUpdates() {
+    _timer?.cancel();
+    _timer = null;
+  }
 
   // Fetch all relays
   Future<void> fetchRelays() async {
@@ -68,5 +91,11 @@ class RelayProvider extends ChangeNotifier {
   void clearError() {
     _errorMessage = null;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    stopRealtimeUpdates();
+    super.dispose();
   }
 }

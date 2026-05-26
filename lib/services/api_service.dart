@@ -94,23 +94,51 @@ class ApiService {
   // Sensor endpoints
   Future<List<SensorReading>> getSensorReadings({String? sensorType}) async {
     try {
-      String url = '$baseUrl/sensors/readings';
-      if (sensorType != null) {
-        url += '?sensorType=$sensorType';
-      }
-
-      final response = await http.get(Uri.parse(url), headers: _getHeaders());
+      final response = await http.get(
+        Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/sensors.json'),
+      );
 
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
-        return data.map((item) => SensorReading.fromJson(item)).toList();
+        final rawReadings = data.map((item) => SensorReading.fromJson(item)).toList();
+        
+        // Return matching sensorType if requested, otherwise return sorted list for HomeScreen
+        if (sensorType != null) {
+          return rawReadings
+              .where((r) => r.sensorType.toLowerCase().contains(sensorType.toLowerCase()))
+              .toList();
+        }
+
+        // Sort to match home_screen.dart expectation:
+        // Index 0: pH LEVEL
+        // Index 1: WATER TEMP
+        // Index 2: HUMIDITY
+        // Index 3: TDS (EC Level)
+        final ph = rawReadings.firstWhere(
+          (r) => r.sensorType.toLowerCase().contains('ph'),
+          orElse: () => SensorReading(id: '3', sensorType: 'pH Level', value: 6.0, timestamp: DateTime.now(), unit: 'pH'),
+        );
+        final temp = rawReadings.firstWhere(
+          (r) => r.sensorType.toLowerCase().contains('temp') || r.sensorType.toLowerCase().contains('temperature'),
+          orElse: () => SensorReading(id: '1', sensorType: 'Temperature', value: 24.0, timestamp: DateTime.now(), unit: '°C'),
+        );
+        final humidity = rawReadings.firstWhere(
+          (r) => r.sensorType.toLowerCase().contains('humid'),
+          orElse: () => SensorReading(id: '2', sensorType: 'Humidity', value: 60.0, timestamp: DateTime.now(), unit: '%'),
+        );
+        final ec = rawReadings.firstWhere(
+          (r) => r.sensorType.toLowerCase().contains('ec') || r.sensorType.toLowerCase().contains('tds') || r.sensorType.toLowerCase().contains('conductivity'),
+          orElse: () => SensorReading(id: '4', sensorType: 'EC Level', value: 1.5, timestamp: DateTime.now(), unit: 'mS/cm'),
+        );
+
+        return [ph, temp, humidity, ec];
       } else {
         throw Exception(
-          'Failed to fetch sensor readings: ${response.statusCode}',
+          'Failed to fetch sensor readings from Firebase: ${response.statusCode}',
         );
       }
     } catch (e) {
-      logger.e('Sensor readings error: $e');
+      logger.e('Firebase sensor readings error: $e');
       rethrow;
     }
   }
@@ -118,19 +146,23 @@ class ApiService {
   Future<SensorReading> getLatestSensorReading(String sensorType) async {
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/sensors/latest/$sensorType'),
-        headers: _getHeaders(),
+        Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/sensors.json'),
       );
 
       if (response.statusCode == 200) {
-        return SensorReading.fromJson(jsonDecode(response.body));
+        final List<dynamic> data = jsonDecode(response.body);
+        final rawReadings = data.map((item) => SensorReading.fromJson(item)).toList();
+        return rawReadings.firstWhere(
+          (r) => r.sensorType.toLowerCase().contains(sensorType.toLowerCase()),
+          orElse: () => throw Exception('Sensor $sensorType not found'),
+        );
       } else {
         throw Exception(
-          'Failed to fetch latest sensor reading: ${response.statusCode}',
+          'Failed to fetch latest sensor reading from Firebase: ${response.statusCode}',
         );
       }
     } catch (e) {
-      logger.e('Latest sensor error: $e');
+      logger.e('Latest Firebase sensor error: $e');
       rethrow;
     }
   }
@@ -138,38 +170,73 @@ class ApiService {
   // Relay endpoints
   Future<List<Relay>> getRelays() async {
     try {
-      final response = await http.get(
-        Uri.parse('$baseUrl/relays'),
-        headers: _getHeaders(),
+      final ledResponse = await http.get(
+        Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/led.json'),
+      );
+      final motorResponse = await http.get(
+        Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/motor.json'),
       );
 
-      if (response.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(response.body);
-        return data.map((item) => Relay.fromJson(item)).toList();
-      } else {
-        throw Exception('Failed to fetch relays: ${response.statusCode}');
+      bool ledActive = false;
+      bool motorActive = false;
+
+      if (ledResponse.statusCode == 200) {
+        final data = jsonDecode(ledResponse.body);
+        if (data != null && data['state'] != null) {
+          ledActive = data['state'] == 1;
+        }
       }
+
+      if (motorResponse.statusCode == 200) {
+        final data = jsonDecode(motorResponse.body);
+        if (data != null && data['state'] != null) {
+          motorActive = data['state'] == 1;
+        }
+      }
+
+      return [
+        Relay(
+          id: 'motor',
+          name: 'Main Motor',
+          isActive: motorActive,
+          lastToggled: DateTime.now(),
+        ),
+        Relay(
+          id: 'led',
+          name: 'Growth Lights',
+          isActive: ledActive,
+          lastToggled: DateTime.now(),
+        ),
+      ];
     } catch (e) {
-      logger.e('Relays error: $e');
-      rethrow;
+      logger.e('Firebase fetch relays error: $e');
+      return [
+        Relay(id: 'motor', name: 'Main Motor', isActive: false, lastToggled: DateTime.now()),
+        Relay(id: 'led', name: 'Growth Lights', isActive: false, lastToggled: DateTime.now()),
+      ];
     }
   }
 
   Future<Relay> toggleRelay(String relayId, bool newState) async {
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/relays/$relayId/toggle'),
-        headers: _getHeaders(),
-        body: jsonEncode({'isActive': newState}),
+      final value = newState ? 1 : 0;
+      final response = await http.put(
+        Uri.parse('https://bloomeye-8a733-default-rtdb.firebaseio.com/$relayId.json'),
+        body: jsonEncode({'state': value}),
       );
 
       if (response.statusCode == 200) {
-        return Relay.fromJson(jsonDecode(response.body));
+        return Relay(
+          id: relayId,
+          name: relayId == 'led' ? 'Growth Lights' : 'Main Motor',
+          isActive: newState,
+          lastToggled: DateTime.now(),
+        );
       } else {
-        throw Exception('Failed to toggle relay: ${response.statusCode}');
+        throw Exception('Failed to update relay state on Firebase: ${response.statusCode}');
       }
     } catch (e) {
-      logger.e('Toggle relay error: $e');
+      logger.e('Firebase toggle relay error: $e');
       rethrow;
     }
   }
